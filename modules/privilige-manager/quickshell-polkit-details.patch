@@ -1,0 +1,90 @@
+diff --git a/src/services/polkit/flow.hpp b/src/services/polkit/flow.hpp
+index d6d7bd4..14e84a6 100644
+--- a/src/services/polkit/flow.hpp
++++ b/src/services/polkit/flow.hpp
+@@ -40,6 +40,13 @@ class AuthFlow
+ 	/// This is an internal identifier and not recommended to show to users.
+ 	Q_PROPERTY(QString cookie READ cookie CONSTANT);
+ 
++	/// Details about the request as key-value pairs.
++	///
++	/// polkit sets `polkit.subject-pid` to the process that requested the action
++	/// and `polkit.caller-pid` to the process that asked polkit about it.
++	/// For `pkexec`, the subject is the process that ran pkexec and the caller is pkexec itself.
++	Q_PROPERTY(QVariantMap details READ details CONSTANT);
++
+ 	/// The list of identities that may be used to authenticate.
+ 	///
+ 	/// Each identity may be a user or a group. You may select any of them to
+@@ -100,6 +107,7 @@ public:
+ 	[[nodiscard]] const QString& iconName() const { return this->mRequest->iconName; };
+ 	[[nodiscard]] const QString& actionId() const { return this->mRequest->actionId; };
+ 	[[nodiscard]] const QString& cookie() const { return this->mRequest->cookie; };
++	[[nodiscard]] const QVariantMap& details() const { return this->mRequest->details; };
+ 	[[nodiscard]] const QList<Identity*>& identities() const { return this->mIdentities; };
+ 
+ 	[[nodiscard]] QBindable<Identity*> selectedIdentity() { return &this->bSelectedIdentity; };
+diff --git a/src/services/polkit/listener.cpp b/src/services/polkit/listener.cpp
+index e4bca4c..3fa2ac2 100644
+--- a/src/services/polkit/listener.cpp
++++ b/src/services/polkit/listener.cpp
+@@ -149,7 +149,7 @@ static void initiate_authentication(
+     const gchar* actionId,
+     const gchar* message,
+     const gchar* iconName,
+-    PolkitDetails* /*unused*/,
++    PolkitDetails* details,
+     const gchar* cookie,
+     GList* identities,
+     GCancellable* cancellable,
+@@ -174,12 +174,28 @@ static void initiate_authentication(
+ 		identityVector.emplace_back(identity);
+ 	}
+ 
++	QVariantMap detailsMap;
++	if (details != nullptr) {
++		auto* keys = polkit_details_get_keys(details);
++		if (keys != nullptr) {
++			for (auto* key = keys; *key != nullptr; key++) { // NOLINT
++				detailsMap.insert(
++				    QString::fromUtf8(*key),
++				    QString::fromUtf8(polkit_details_lookup(details, *key))
++				);
++			}
++
++			g_strfreev(keys);
++		}
++	}
++
+ 	// The original strings are freed by the caller after we return, so we
+ 	// copy them into QStrings.
+ 	auto* request = new qs::service::polkit::AuthRequest {
+ 	    .actionId = QString::fromUtf8(actionId),
+ 	    .message = QString::fromUtf8(message),
+ 	    .iconName = QString::fromUtf8(iconName),
++	    .details = std::move(detailsMap),
+ 	    .cookie = QString::fromUtf8(cookie),
+ 	    .identities = std::move(identityVector),
+ 
+diff --git a/src/services/polkit/listener.hpp b/src/services/polkit/listener.hpp
+index 996fa23..b07b872 100644
+--- a/src/services/polkit/listener.hpp
++++ b/src/services/polkit/listener.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <qstring.h>
++#include <qvariant.h>
+ 
+ #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
+ // This causes a problem with variables of the name.
+@@ -23,7 +24,8 @@ struct AuthRequest {
+ 	QString message;
+ 	//! Icon name according to the FreeDesktop specification. May be empty.
+ 	QString iconName;
+-	// Details intentionally omitted because nothing seems to use them.
++	//! Details polkit attaches to the request, e.g. `polkit.subject-pid`.
++	QVariantMap details;
+ 	QString cookie;
+ 	//! List of users/groups that can be used for authentication.
+ 	std::vector<GObjectRef<PolkitIdentity>> identities;
