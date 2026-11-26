@@ -1,0 +1,73 @@
+diff --git a/src/polkitagent/polkitagenthelper-pam.c b/src/polkitagent/polkitagenthelper-pam.c
+index 2dc4882..2274e3d 100644
+--- a/src/polkitagent/polkitagenthelper-pam.c
++++ b/src/polkitagent/polkitagenthelper-pam.c
+@@ -21,6 +21,10 @@
+ 
+ #include "polkitagenthelperprivate.h"
+ 
++#include <errno.h>
++#include <poll.h>
++#include <pthread.h>
++#include <signal.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -81,6 +85,22 @@ send_to_helper (const gchar *str1,
+   g_free (tmp2);
+ }
+ 
++/* A socket-activated helper is not our child, so the agent cannot send it SIGTERM when the user
++ * cancels, it only closes the socket. Turn that hangup into the same SIGTERM, so that PAM modules
++ * waiting on a device, e.g. pam_u2f waiting for a touch on a security key, are interrupted. */
++static void *
++watch_agent_hangup (void *main_thread)
++{
++  struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLRDHUP };
++
++  while (poll (&pfd, 1, -1) < 0)
++    if (errno != EINTR)
++      return NULL;
++
++  pthread_kill (*(pthread_t *) main_thread, SIGTERM);
++  return NULL;
++}
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -94,6 +114,10 @@ main (int argc, char *argv[])
+   struct pam_conv pam_conversation;
+   pam_handle_t *pam_h;
+   const void *authed_user;
++  gboolean socket_activated = FALSE;
++  gboolean watching_hangup = FALSE;
++  pthread_t main_thread = pthread_self ();
++  pthread_t hangup_watcher;
+ 
+   rc = 0;
+   pam_h = NULL;
+@@ -143,6 +167,8 @@ main (int argc, char *argv[])
+       socklen_t socklen = sizeof(int);
+       struct ucred ucred;
+ 
++      socket_activated = TRUE;
++
+       user_to_auth_free = read_cookie (argc, argv);
+       if (!user_to_auth_free)
+         goto error;
+@@ -221,7 +247,14 @@ main (int argc, char *argv[])
+     }
+ 
+   /* is user really user? */
++  if (socket_activated)
++    watching_hangup = pthread_create (&hangup_watcher, NULL, watch_agent_hangup, &main_thread) == 0;
+   rc = pam_authenticate (pam_h, 0);
++  if (watching_hangup)
++    {
++      pthread_cancel (hangup_watcher);
++      pthread_join (hangup_watcher, NULL);
++    }
+   if (rc != PAM_SUCCESS)
+     {
+       const char *err;

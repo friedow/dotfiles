@@ -1,0 +1,102 @@
+diff --git a/util.c b/util.c
+index 826059c..c176fcd 100644
+--- a/util.c
++++ b/util.c
+@@ -15,6 +15,7 @@
+ #include <limits.h>
+ #include <stdlib.h>
+ #include <fcntl.h>
++#include <signal.h>
+ #include <sys/stat.h>
+ #include <pwd.h>
+ #include <errno.h>
+@@ -1157,6 +1158,71 @@ err:
+   return ok;
+ }
+ 
++/* Signals that interrupt the wait for the user on an authenticator. */
++static const int interrupting_signals[] = {SIGHUP, SIGINT, SIGTERM};
++#define N_INTERRUPTING_SIGNALS                                                 \
++  (sizeof(interrupting_signals) / sizeof(interrupting_signals[0]))
++
++static volatile sig_atomic_t interrupting_signal;
++
++static void interrupt_wait(int signo) { interrupting_signal = signo; }
++
++/*
++ * Like fido_dev_get_assert(), but a SIGHUP, SIGINT or SIGTERM received while
++ * libfido2 waits for the user cancels the pending request on the
++ * authenticator, so that it stops waiting for a touch. The signal is then
++ * raised again for the process's own handling. Signals the process ignores are
++ * left alone. Returns FIDO_ERR_KEEPALIVE_CANCEL if a signal interrupted it.
++ */
++static int get_assert_interruptible(const cfg_t *cfg, fido_dev_t *dev,
++                                    fido_assert_t *assert, const char *pin) {
++  struct sigaction handler, previous[N_INTERRUPTING_SIGNALS];
++  sigset_t blocked, previous_mask, wait_mask;
++  int r;
++
++  memset(&handler, 0, sizeof(handler));
++  handler.sa_handler = interrupt_wait;
++  sigemptyset(&handler.sa_mask);
++
++  sigemptyset(&blocked);
++  for (size_t k = 0; k < N_INTERRUPTING_SIGNALS; k++) {
++    sigaction(interrupting_signals[k], NULL, &previous[k]);
++    if (previous[k].sa_handler != SIG_IGN)
++      sigaddset(&blocked, interrupting_signals[k]);
++  }
++
++  /* deliver the signals only while libfido2 waits, not halfway through a
++   * request, so that the request can be cancelled */
++  interrupting_signal = 0;
++  pthread_sigmask(SIG_BLOCK, &blocked, &previous_mask);
++  wait_mask = previous_mask;
++  for (size_t k = 0; k < N_INTERRUPTING_SIGNALS; k++) {
++    if (sigismember(&blocked, interrupting_signals[k])) {
++      sigaction(interrupting_signals[k], &handler, NULL);
++      sigdelset(&wait_mask, interrupting_signals[k]);
++    }
++  }
++  fido_dev_set_sigmask(dev, &wait_mask);
++
++  r = fido_dev_get_assert(dev, assert, pin);
++  if (interrupting_signal) {
++    debug_dbg(cfg, "Interrupted by signal %d, cancelling the request",
++              interrupting_signal);
++    fido_dev_cancel(dev);
++    r = FIDO_ERR_KEEPALIVE_CANCEL;
++  }
++
++  for (size_t k = 0; k < N_INTERRUPTING_SIGNALS; k++)
++    if (sigismember(&blocked, interrupting_signals[k]))
++      sigaction(interrupting_signals[k], &previous[k], NULL);
++  pthread_sigmask(SIG_SETMASK, &previous_mask, NULL);
++
++  if (interrupting_signal)
++    raise(interrupting_signal);
++
++  return r;
++}
++
+ int do_authentication(const cfg_t *cfg, const device_t *devices,
+                       const unsigned n_devs, pam_handle_t *pamh) {
+   fido_assert_t *assert = NULL;
+@@ -1261,12 +1327,16 @@ int do_authentication(const cfg_t *cfg, const device_t *devices,
+                      cfg->cue_prompt != NULL ? cfg->cue_prompt : DEFAULT_CUE);
+           }
+         }
+-        r = fido_dev_get_assert(authlist[j], assert, pin);
++        r = get_assert_interruptible(cfg, authlist[j], assert, pin);
+         if (pin) {
+           explicit_bzero(pin, strlen(pin));
+           free(pin);
+           pin = NULL;
+         }
++        if (r == FIDO_ERR_KEEPALIVE_CANCEL) {
++          debug_dbg(cfg, "Authentication cancelled");
++          goto out;
++        }
+         if (r == FIDO_OK) {
+           if (opts.pin == FIDO_OPT_TRUE || opts.uv == FIDO_OPT_TRUE) {
+             r = fido_assert_set_uv(assert, FIDO_OPT_TRUE);

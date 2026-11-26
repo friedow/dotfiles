@@ -71,6 +71,10 @@
     in
     {
       security.polkit.enable = true;
+      # interrupts PAM when the agent cancels, so a security key stops waiting for a touch
+      security.polkit.package = pkgs.polkit.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./polkit-agent-helper-hangup.patch ];
+      });
 
       security.pam.services.polkit-1.rules.auth.u2f.settings = {
         cue = lib.mkForce true;
