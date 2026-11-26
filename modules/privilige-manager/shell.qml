@@ -308,34 +308,76 @@ ShellRoot {
                 return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             }
 
-            function describe(caller) {
-                if (programName(caller) === "pkexec") {
-                    // skip pkexec's own options, see pkexec(1)
-                    let user = "root";
-                    let i = 1;
-                    for (; i < caller.length; i++) {
-                        if (caller[i] === "--user" || caller[i] === "-u")
-                            user = caller[++i] ?? user;
-                        else if (caller[i] !== "--disable-internal-agent" && caller[i] !== "--keep-cwd")
-                            break;
+            // describes the command a launcher like pkexec or sudo runs, after skipping the launcher's own options;
+            // empty if it runs no command, e.g. sudo -v
+            function describeCommand(argv, optionsWithValue) {
+                let user = "root";
+                let i = 1;
+                for (; i < argv.length; i++) {
+                    const arg = argv[i];
+                    if (arg === "--") {
+                        i++;
+                        break;
                     }
-                    if (i < caller.length) {
-                        const command = caller.slice(i).map(arg => /\s/.test(arg) ? `'${arg}'` : arg).join(" ");
-                        return `Wants to run <b>${escapeHtml(command)}</b> as ${user === "root" ? "the super user" : escapeHtml(user)}.`;
-                    }
-                }
+                    // sudo also takes environment assignments among its options, e.g. kitty's shell integration runs
+                    // `sudo TERMINFO=… …`; pkexec fails to find such a program before it asks polkit
+                    if (!arg.startsWith("-") && !arg.startsWith("/") && !arg.startsWith("=") && arg.includes("="))
+                        continue;
+                    if (!arg.startsWith("-") || arg === "-")
+                        break;
 
-                return escapeHtml(flow?.message ?? "");
+                    let option = arg;
+                    let value;
+                    if (arg.startsWith("--")) {
+                        const separator = arg.indexOf("=");
+                        if (separator !== -1) {
+                            option = arg.slice(0, separator);
+                            value = arg.slice(separator + 1);
+                        } else if (optionsWithValue.includes(arg)) {
+                            value = argv[++i];
+                        }
+                    } else {
+                        // short options may be combined, e.g. -Eu root or -uroot
+                        for (let j = 1; j < arg.length; j++) {
+                            option = `-${arg[j]}`;
+                            if (optionsWithValue.includes(option)) {
+                                value = j + 1 < arg.length ? arg.slice(j + 1) : argv[++i];
+                                break;
+                            }
+                        }
+                    }
+                    if ((option === "-u" || option === "--user") && value)
+                        user = value;
+                }
+                if (i >= argv.length)
+                    return "";
+
+                const command = argv.slice(i).map(arg => /\s/.test(arg) ? `'${arg}'` : arg).join(" ");
+                return `Wants to run <b>${escapeHtml(command)}</b> as ${user === "root" ? "the super user" : escapeHtml(user)}.`;
             }
 
             function resolveRequester() {
                 const subjectPid = flow?.details["polkit.subject-pid"] ?? "";
                 const callerPid = flow?.details["polkit.caller-pid"] ?? "";
                 const subject = subjectPid === "" ? [] : commandLine(subjectPid);
+                const caller = callerPid === "" ? [] : commandLine(callerPid);
 
-                requesterName = desktopEntry(subject)?.name || programName(subject);
-                requesterIcon = subjectPid === "" ? "" : findIcon(subjectPid);
-                description = describe(callerPid === "" ? [] : commandLine(callerPid));
+                let requesterPid = subjectPid;
+                let command = "";
+                if (programName(caller) === "pkexec") {
+                    // pkexec makes the process that ran it the subject; see pkexec(1) for its options
+                    command = describeCommand(caller, ["--user", "-u"]);
+                } else if (programName(subject) === "sudo") {
+                    // sudo asks polkit through pam_exec with itself as the subject, see ./default.nix;
+                    // see sudo(8) for the options that take a value
+                    requesterPid = parentPid(subjectPid);
+                    command = describeCommand(subject, ["-a", "-C", "-c", "-D", "-g", "-h", "-p", "-R", "-r", "-T", "-t", "-U", "-u", "--auth-type", "--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host", "--login-class", "--other-user", "--prompt", "--role", "--type", "--user"]);
+                }
+                const requester = requesterPid === "" ? [] : commandLine(requesterPid);
+
+                requesterName = desktopEntry(requester)?.name || programName(requester);
+                requesterIcon = requesterPid === "" ? "" : findIcon(requesterPid);
+                description = command || escapeHtml(flow?.message ?? "");
             }
 
             title: "Authenticate"
