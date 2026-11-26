@@ -24,6 +24,7 @@
         name = "1Password";
         genericName = "Password Manager";
         exec = "1password --ozone-platform-hint=auto";
+        icon = "1password";
         terminal = false;
       };
     };

@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Polkit
+import Quickshell.Widgets
 
 // Colors, font and the pam_u2f touch prompt are substituted from stylix by ./default.nix.
 ShellRoot {
@@ -204,7 +205,8 @@ ShellRoot {
                 required property int modelData
                 required property int index
 
-                x: 32
+                // on the left, the requesting program's icon covers the bottom right
+                x: 24 - modelData
                 y: 96 + index * 16
                 width: modelData
                 height: 10
@@ -213,6 +215,9 @@ ShellRoot {
             }
         }
     }
+
+    // desktop entries load asynchronously, so start before the first request looks them up
+    Component.onCompleted: DesktopEntries.applications
 
     PolkitAgent {
         id: agent
@@ -243,11 +248,10 @@ ShellRoot {
             readonly property bool awaitingTouch: flow !== null && !flow.isResponseRequired && !submitting && !flow.supplementaryIsError && flow.supplementaryMessage === "@touchPrompt@"
             // pam_unix asked for a password or is verifying it
             readonly property bool awaitingPassword: (flow?.isResponseRequired ?? false) || submitting
-            // command lines of the process that requested the action (for pkexec the process that ran it, e.g. the shell)
-            // and of the process that asked polkit about it (pkexec itself)
-            readonly property var subjectArgv: parseCmdline(subjectCmdline.text())
-            readonly property var callerArgv: parseCmdline(callerCmdline.text())
-            readonly property string description: describe(subjectArgv, callerArgv)
+            // name and icon of the process that requested the action (for pkexec the process that ran it, e.g. the shell)
+            property string requesterName: ""
+            property string requesterIcon: ""
+            property string description: ""
 
             function submit() {
                 if (!flow?.isResponseRequired)
@@ -261,14 +265,21 @@ ShellRoot {
                 flow?.cancelAuthenticationRequest();
             }
 
-            function cmdlinePath(detail) {
-                const pid = flow?.details[detail];
-                return pid ? `/proc/${pid}/cmdline` : "";
+            function readProc(pid, file) {
+                proc.path = `/proc/${pid}/${file}`;
+                return proc.text();
             }
 
             // arguments in /proc/<pid>/cmdline are terminated by NUL
-            function parseCmdline(cmdline) {
+            function commandLine(pid) {
+                const cmdline = readProc(pid, "cmdline");
                 return cmdline === "" ? [] : cmdline.replace(/\0$/, "").split("\0");
+            }
+
+            // the command name in parentheses may contain spaces, the parent pid is the second field after it
+            function parentPid(pid) {
+                const stat = readProc(pid, "stat");
+                return stat === "" ? "" : stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1];
             }
 
             // login shells prefix argv[0] with a dash
@@ -276,16 +287,28 @@ ShellRoot {
                 return (argv[0] ?? "").split("/").pop().replace(/^-/, "");
             }
 
+            function desktopEntry(argv) {
+                const name = programName(argv);
+                return name === "" ? null : DesktopEntries.heuristicLookup(name);
+            }
+
+            // icon of the process or of its closest ancestor that has one, e.g. the terminal a shell runs in
+            function findIcon(pid) {
+                for (let depth = 0; pid && pid !== "0" && pid !== "1" && depth < 8; depth++) {
+                    const icon = desktopEntry(commandLine(pid))?.icon ?? "";
+                    const source = icon.startsWith("/") ? `file://${icon}` : icon === "" ? "" : Quickshell.iconPath(icon, true);
+                    if (source !== "")
+                        return source;
+                    pid = parentPid(pid);
+                }
+                return "";
+            }
+
             function escapeHtml(text) {
                 return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             }
 
-            function describe(subject, caller) {
-                const message = escapeHtml(flow?.message ?? "");
-                const requester = programName(subject);
-                if (requester === "")
-                    return message;
-
+            function describe(caller) {
                 if (programName(caller) === "pkexec") {
                     // skip pkexec's own options, see pkexec(1)
                     let user = "root";
@@ -298,11 +321,21 @@ ShellRoot {
                     }
                     if (i < caller.length) {
                         const command = caller.slice(i).map(arg => /\s/.test(arg) ? `'${arg}'` : arg).join(" ");
-                        return `<b>${escapeHtml(requester)}</b> wants to run <b>${escapeHtml(command)}</b> as ${user === "root" ? "the super user" : escapeHtml(user)}.`;
+                        return `Wants to run <b>${escapeHtml(command)}</b> as ${user === "root" ? "the super user" : escapeHtml(user)}.`;
                     }
                 }
 
-                return `${message} Requested by <b>${escapeHtml(requester)}</b>.`;
+                return escapeHtml(flow?.message ?? "");
+            }
+
+            function resolveRequester() {
+                const subjectPid = flow?.details["polkit.subject-pid"] ?? "";
+                const callerPid = flow?.details["polkit.caller-pid"] ?? "";
+                const subject = subjectPid === "" ? [] : commandLine(subjectPid);
+
+                requesterName = desktopEntry(subject)?.name || programName(subject);
+                requesterIcon = subjectPid === "" ? "" : findIcon(subjectPid);
+                description = describe(callerPid === "" ? [] : commandLine(callerPid));
             }
 
             title: "Authenticate"
@@ -316,7 +349,9 @@ ShellRoot {
             onFlowChanged: {
                 submitting = false;
                 password.text = "";
+                resolveRequester();
             }
+            Component.onCompleted: resolveRequester()
             onClosed: cancel()
 
             Connections {
@@ -334,19 +369,11 @@ ShellRoot {
                 target: window.flow
             }
 
+            // reads /proc synchronously for resolveRequester()
             FileView {
-                id: subjectCmdline
+                id: proc
 
-                path: window.cmdlinePath("polkit.subject-pid")
-                blockLoading: true
-                printErrors: false
-            }
-
-            FileView {
-                id: callerCmdline
-
-                path: window.cmdlinePath("polkit.caller-pid")
-                blockLoading: true
+                blockAllReads: true
                 printErrors: false
             }
 
@@ -386,10 +413,28 @@ ShellRoot {
                         Key {
                             visible: window.awaitingPassword
                         }
+
+                        // icon of the requesting program
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.rightMargin: -20
+                            anchors.bottom: parent.bottom
+                            visible: window.requesterIcon !== "" && (window.awaitingTouch || window.awaitingPassword)
+                            width: 40
+                            height: 40
+                            radius: 10
+                            color: "@base01@"
+
+                            IconImage {
+                                anchors.centerIn: parent
+                                implicitSize: 32
+                                source: window.requesterIcon
+                            }
+                        }
                     }
 
                     Label {
-                        text: "Authentication required"
+                        text: window.requesterName || "Authentication required"
                         font.pointSize: 20
                         font.bold: true
                     }
