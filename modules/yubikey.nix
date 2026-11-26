@@ -2,11 +2,8 @@
   flake.modules.nixos.yubikey =
     { pkgs, ... }:
     {
-      security.pam.services = {
-        login.u2fAuth = true;
-        sudo.u2fAuth = true;
-        polkit-1.u2fAuth = true;
-      };
+      security.pam.u2f.enable = true;
+      security.pam.services.sshd.u2f.enable = false;
 
       # use `udevadm monitor --property` to get the ENV values
       services.udev.extraRules = ''
