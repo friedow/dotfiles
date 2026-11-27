@@ -8,8 +8,6 @@
       ...
     }:
     let
-      agent = self.packages.x86_64-linux.polkit-agent;
-
       # sudo authenticates through polkit, so it shows the agent's dialog instead of prompting in the terminal
       sudoAction = "org.friedow.sudo";
 
@@ -50,8 +48,8 @@
       security.polkit.package = self.packages.x86_64-linux.polkit;
 
       security.pam.services.polkit-1.rules.auth.u2f.settings = {
+        # the agent shows the YubiKey when pam_u2f sends its default cue while waiting for a touch
         cue = lib.mkForce true;
-        cue_prompt = agent.touchPrompt;
       };
 
       environment.systemPackages = [ sudoPolicy ];
@@ -74,7 +72,7 @@
         };
 
         Service = {
-          ExecStart = lib.getExe agent;
+          ExecStart = lib.getExe self.packages.x86_64-linux.polkit-agent;
           Restart = "on-failure";
           RestartSec = 1;
           TimeoutStopSec = 10;

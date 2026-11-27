@@ -10,7 +10,6 @@ import Quickshell.Io
 import Quickshell.Services.Polkit
 import Quickshell.Widgets
 
-// The pam_u2f touch prompt is substituted by ./default.nix.
 ShellRoot {
     component Label: Text {
         Layout.fillWidth: true
@@ -249,8 +248,9 @@ ShellRoot {
             readonly property var flow: agent.flow
             // pam_unix is verifying a submitted password
             property bool submitting: false
-            // pam_u2f announced itself and blocks until the key is touched
-            readonly property bool awaitingTouch: flow !== null && !flow.isResponseRequired && !submitting && !flow.supplementaryIsError && flow.supplementaryMessage === "@touchPrompt@"
+            // pam_u2f announced itself with its default cue (enabled with its `cue` option) and blocks until the key is
+            // touched; see DEFAULT_CUE in pam_u2f's util.h
+            readonly property bool awaitingTouch: flow !== null && !flow.isResponseRequired && !submitting && !flow.supplementaryIsError && flow.supplementaryMessage === "Please touch the FIDO authenticator."
             // pam_unix asked for a password or is verifying it
             readonly property bool awaitingPassword: (flow?.isResponseRequired ?? false) || submitting
             // name and icon of the process that requested the action (for pkexec the process that ran it, e.g. the shell)
@@ -492,7 +492,7 @@ ShellRoot {
 
                     // a space keeps the line's height before pam reports which factor it waits for
                     Label {
-                        text: window.awaitingTouch ? "@touchPrompt@" : window.awaitingPassword ? "Type your password to allow this." : " "
+                        text: window.awaitingTouch ? "Touch your YubiKey to allow this." : window.awaitingPassword ? "Type your password to allow this." : " "
                     }
 
                     Rectangle {
