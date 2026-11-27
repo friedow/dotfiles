@@ -73,7 +73,7 @@ To start it with your graphical session on NixOS, add the flake as an input and 
 ### Without Nix
 
 ```sh
-quickshell --path shell.qml
+quickshell --path src
 ```
 
 ### Security keys
