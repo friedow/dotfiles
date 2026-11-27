@@ -6,6 +6,8 @@ Item {
 
     // color of the light parts: plug and sensor ring
     readonly property color muted: Qt.tint(palette.window, Qt.alpha(palette.windowText, 0.3))
+    // the fingerprint pulses; when it doesn't, it is fully visible
+    property bool pulsing: true
 
     implicitWidth: 56
     implicitHeight: 128
@@ -77,6 +79,7 @@ Item {
             }
 
             SequentialAnimation on opacity {
+                running: yubiKey.pulsing
                 loops: Animation.Infinite
 
                 NumberAnimation {

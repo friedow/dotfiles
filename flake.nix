@@ -128,6 +128,7 @@
               projectRootFile = "flake.nix";
               programs = {
                 nixfmt.enable = true;
+                qmlformat.enable = true;
                 stylua.enable = true;
               };
             };

@@ -157,3 +157,22 @@ in
 
 If `sudo` also uses `pam_u2f`, order the rule before it instead, e.g.
 `config.security.pam.services.sudo.rules.auth.u2f.order - 10`.
+
+## Development
+
+The tests in `tests/` run in Quickshell without a display. They cover parsing the command lines of `sudo` and
+`pkexec`, finding the requester in `/proc` of processes the check starts, and the state of the dialog for a mock
+request. A second check renders the screenshots, with the fingerprint's pulse and the cursor's blinking stopped, and
+compares them byte for byte with the ones in `screenshots/`. Run both with:
+
+```sh
+nix flake check
+```
+
+When the screenshot check fails because the dialog's look changed on purpose, or because an update of Qt or the font
+changed how it renders, render the screenshots again and replace the ones in `screenshots/`:
+
+```sh
+nix build .#polkit-agent-screenshots
+install -m 644 result/* screenshots/
+```
