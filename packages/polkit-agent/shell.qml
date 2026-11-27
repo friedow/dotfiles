@@ -1,4 +1,6 @@
 //@ pragma AppId polkit-agent
+// Colors come from the Qt palette. Styles such as Kvantum, which qt6ct applies, only set it for a QApplication.
+//@ pragma UseQApplication
 
 import QtQuick
 import QtQuick.Layouts
@@ -8,13 +10,11 @@ import Quickshell.Io
 import Quickshell.Services.Polkit
 import Quickshell.Widgets
 
-// Colors, font and the pam_u2f touch prompt are substituted from stylix by ./default.nix.
+// The pam_u2f touch prompt is substituted by ./default.nix.
 ShellRoot {
     component Label: Text {
         Layout.fillWidth: true
-        color: "@base05@"
-        font.family: "@fontFamily@"
-        font.pointSize: @fontSize@
+        color: palette.windowText
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
     }
@@ -30,14 +30,14 @@ ShellRoot {
         Layout.fillWidth: true
         implicitHeight: 40
         radius: 5
-        color: primary ? "@base0D@" : "@base02@"
+        color: primary ? palette.highlight : palette.button
         opacity: enabled ? 1 : 0.5
 
         Label {
             id: label
 
             anchors.fill: parent
-            color: button.primary ? "@base00@" : "@base05@"
+            color: button.primary ? palette.highlightedText : palette.buttonText
             font.bold: true
             verticalAlignment: Text.AlignVCenter
             wrapMode: Text.NoWrap
@@ -58,7 +58,6 @@ ShellRoot {
         property real arcStart
         property real arcSweep
 
-        strokeColor: "@base0A@"
         strokeWidth: 2.5
         fillColor: "transparent"
         capStyle: ShapePath.RoundCap
@@ -75,6 +74,9 @@ ShellRoot {
 
     // YubiKey Bio: USB-C plug, fingerprint sensor in the center
     component YubiKey: Item {
+        // light parts: plug and sensor ring
+        readonly property color muted: Qt.tint(palette.window, Qt.alpha(palette.windowText, 0.3))
+
         implicitWidth: 56
         implicitHeight: 128
 
@@ -85,7 +87,7 @@ ShellRoot {
             width: 23
             height: 30
             radius: 1
-            color: "@base03@"
+            color: muted
         }
 
         // Connector
@@ -95,7 +97,7 @@ ShellRoot {
             width: 25
             height: 15
             radius: 1
-            color: "@base05@"
+            color: palette.windowText
         }
 
         Rectangle {
@@ -103,7 +105,7 @@ ShellRoot {
             width: parent.width
             height: 102
             radius: 5
-            color: "@base05@"
+            color: palette.windowText
 
             // fingerprint sensor ring
             Rectangle {
@@ -115,7 +117,7 @@ ShellRoot {
                 radius: 20
                 color: "transparent"
                 border.width: 3
-                border.color: "@base03@"
+                border.color: muted
             }
 
             // fingerprint, pulsing like the LED of a key waiting for touch
@@ -126,18 +128,21 @@ ShellRoot {
                 preferredRendererType: Shape.CurveRenderer
 
                 FingerprintRidge {
+                    strokeColor: palette.highlight
                     ridgeRadius: 4
                     arcStart: 150
                     arcSweep: 240
                 }
 
                 FingerprintRidge {
+                    strokeColor: palette.highlight
                     ridgeRadius: 8
                     arcStart: 125
                     arcSweep: 290
                 }
 
                 FingerprintRidge {
+                    strokeColor: palette.highlight
                     ridgeRadius: 12
                     arcStart: 140
                     arcSweep: 260
@@ -168,7 +173,7 @@ ShellRoot {
                 width: 12
                 height: 12
                 radius: 6
-                color: "@base01@"
+                color: palette.window
             }
         }
     }
@@ -184,7 +189,7 @@ ShellRoot {
             radius: 28
             color: "transparent"
             border.width: 12
-            border.color: "@base05@"
+            border.color: palette.windowText
         }
 
         // shaft
@@ -194,7 +199,7 @@ ShellRoot {
             width: 12
             height: 78
             radius: 2
-            color: "@base05@"
+            color: palette.windowText
         }
 
         // bit
@@ -211,7 +216,7 @@ ShellRoot {
                 width: modelData
                 height: 10
                 radius: 2
-                color: "@base05@"
+                color: palette.windowText
             }
         }
     }
@@ -368,7 +373,7 @@ ShellRoot {
                     // pkexec makes the process that ran it the subject; see pkexec(1) for its options
                     command = describeCommand(caller, ["--user", "-u"]);
                 } else if (programName(subject) === "sudo") {
-                    // sudo asks polkit through pam_exec with itself as the subject, see ./default.nix;
+                    // sudo asks polkit through pam_exec with itself as the subject, see modules/privilige-manager.nix;
                     // see sudo(8) for the options that take a value
                     requesterPid = parentPid(subjectPid);
                     command = describeCommand(subject, ["-a", "-C", "-c", "-D", "-g", "-h", "-p", "-R", "-r", "-T", "-t", "-U", "-u", "--auth-type", "--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host", "--login-class", "--other-user", "--prompt", "--role", "--type", "--user"]);
@@ -429,8 +434,7 @@ ShellRoot {
 
                 Rectangle {
                     anchors.fill: parent
-                    color: "@base01@"
-                    opacity: @opacity@
+                    color: palette.window
                 }
 
                 ColumnLayout {
@@ -465,7 +469,7 @@ ShellRoot {
                             width: 40
                             height: 40
                             radius: 10
-                            color: "@base01@"
+                            color: palette.window
 
                             IconImage {
                                 anchors.centerIn: parent
@@ -496,9 +500,9 @@ ShellRoot {
                         visible: window.awaitingPassword
                         implicitHeight: 40
                         radius: 5
-                        color: "@base00@"
+                        color: palette.base
                         border.width: 1
-                        border.color: password.activeFocus ? "@base0D@" : "@base03@"
+                        border.color: password.activeFocus ? palette.highlight : Qt.tint(palette.base, Qt.alpha(palette.text, 0.3))
 
                         TextInput {
                             id: password
@@ -511,18 +515,16 @@ ShellRoot {
                             focus: true
                             enabled: window.flow?.isResponseRequired ?? false
                             echoMode: window.flow?.responseVisible ? TextInput.Normal : TextInput.Password
-                            color: "@base05@"
-                            selectionColor: "@base0D@"
-                            selectedTextColor: "@base00@"
-                            font.family: "@fontFamily@"
-                            font.pointSize: @fontSize@
+                            color: palette.text
+                            selectionColor: palette.highlight
+                            selectedTextColor: palette.highlightedText
                             onAccepted: window.submit()
 
                             Label {
                                 anchors.fill: parent
                                 visible: password.text === ""
                                 text: (window.flow?.inputPrompt ?? "").replace(/:\s*$/, "")
-                                opacity: 0.5
+                                color: palette.placeholderText
                                 horizontalAlignment: Text.AlignLeft
                                 verticalAlignment: Text.AlignVCenter
                                 wrapMode: Text.NoWrap
@@ -534,7 +536,8 @@ ShellRoot {
                     Label {
                         visible: text !== ""
                         text: window.flow?.supplementaryIsError ? window.flow.supplementaryMessage : window.flow?.failed ? "Authentication failed" : ""
-                        color: "@base08@"
+                        // QPalette has no role for errors
+                        color: "#c01c28"
                     }
 
                     RowLayout {

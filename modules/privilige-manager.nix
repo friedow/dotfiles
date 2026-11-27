@@ -1,3 +1,4 @@
+{ self, ... }:
 {
   flake.modules.nixos.privilige-manager =
     {
@@ -7,32 +8,7 @@
       ...
     }:
     let
-      # pam_u2f sends this while waiting for a touch; the agent shows it and switches to the YubiKey image on it
-      touchPrompt = "Touch your YubiKey to allow this.";
-
-      inherit (config.stylix) fonts opacity;
-
-      # exposes the polkit request details (subject and caller pid) to QML
-      quickshell = pkgs.quickshell.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./quickshell-polkit-details.patch ];
-      });
-
-      agent = pkgs.replaceVars ./shell.qml {
-        inherit (config.lib.stylix.colors.withHashtag)
-          base00
-          base01
-          base02
-          base03
-          base05
-          base08
-          base0A
-          base0D
-          ;
-        inherit touchPrompt;
-        fontFamily = fonts.sansSerif.name;
-        fontSize = toString fonts.sizes.applications;
-        opacity = toString opacity.popups;
-      };
+      agent = self.packages.x86_64-linux.polkit-agent;
 
       # sudo authenticates through polkit, so it shows the agent's dialog instead of prompting in the terminal
       sudoAction = "org.friedow.sudo";
@@ -71,14 +47,11 @@
     in
     {
       security.polkit.enable = true;
-      # interrupts PAM when the agent cancels, so a security key stops waiting for a touch
-      security.polkit.package = pkgs.polkit.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./polkit-agent-helper-hangup.patch ];
-      });
+      security.polkit.package = self.packages.x86_64-linux.polkit;
 
       security.pam.services.polkit-1.rules.auth.u2f.settings = {
         cue = lib.mkForce true;
-        cue_prompt = touchPrompt;
+        cue_prompt = agent.touchPrompt;
       };
 
       environment.systemPackages = [ sudoPolicy ];
@@ -101,7 +74,7 @@
         };
 
         Service = {
-          ExecStart = "${quickshell}/bin/quickshell --path ${agent}";
+          ExecStart = lib.getExe agent;
           Restart = "on-failure";
           RestartSec = 1;
           TimeoutStopSec = 10;
